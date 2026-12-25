@@ -1,9 +1,8 @@
 (() => {
   'use strict';
   const $ = s => document.querySelector(s);
-  const canvas = $('#canvas'), source = document.createElement('canvas');
-  source.width=296; source.height=370;
-  const frames = new MaxCircleFrames(source);
+  const canvas = $('#canvas');
+  const frames = new MaxCircleFrames(canvas.width, canvas.height);
   const portrait = $('#portrait'), label = $('#mode-label'), artwork = $('#portrait-art');
   const loading = $('#loading'), imageError = $('#image-error'), smileButton = $('#smile');
   const characterStatus = $('#character-status'), feedback = $('#feedback');
@@ -12,27 +11,31 @@
   const expressions = [...document.querySelectorAll('[data-expression]')];
   const characterButtons = [...document.querySelectorAll('button[data-character]')];
   const characterNames = document.querySelectorAll('[data-character-name]');
+  // Ear positions are fractions of the canvas; root is where the ear meets the face.
   const characters = {
     bill: {
       name: 'Bill',
-      artwork: 'assets/bill-circle.png',
-      atlas: 'assets/bill-atlas.png',
-      reactions: 'assets/bill-pinch-reactions.png',
-      mouth: 'assets/bill-open-smile.png',
+      artwork: 'assets/bill-circle.webp',
+      atlas: 'assets/bill-atlas.webp',
+      reactions: 'assets/bill-pinch-reactions.webp',
+      mouth: 'assets/bill-open-smile.webp',
       geometry: {
         crop: { x: .102, y: .052, width: .716, height: .895 },
         squareAtlas: true,
         smileOrigin: { x: 510 / 1254, y: 735 / 1254 },
       },
-      eyeLine: .458, mouthX: .575, chinY: .79, registeredReactions: true,
+      eyeLine: .458, mouthX: .575, chinY: .79,
+      ears: { left: { x: .265, y: .53, root: .305 }, right: { x: .87, y: .53, root: .83 } }, registeredReactions: true,
     },
     claire: {
       name: 'Claire',
-      artwork: 'assets/max-circle.png',
-      atlas: 'assets/max-atlas.png',
-      reactions: 'assets/max-pinch-reactions.png',
-      mouth: 'assets/max-open-smile.png',
+      artwork: 'assets/max-circle.webp',
+      atlas: 'assets/max-atlas.webp',
+      reactions: 'assets/max-pinch-reactions.webp',
+      mouth: 'assets/max-open-smile.webp',
       eyeLine: .445, mouthX: .555, chinY: .724,
+      // Most of the right ear is under her hair.
+      ears: { left: { x: .245, y: .5, root: .29 }, right: { x: .835, y: .53, root: .81 } },
     },
   };
   const characterAssets = new Map();
@@ -40,38 +43,34 @@
   let requestedCharacter = 'bill', loadVersion = 0;
   let ready = false, mode = reduced.matches ? 'paused' : 'follow';
   let gaze = 4, frame = 4, expression = 4, overrideUntil = 0;
-  let blinkUntil = 0, nextBlink = Infinity, nextDemo = 0, raf = 0;
-  let bounds, faceBounds, cursor, lastInput = 0, gazePointerId = null;
+  let blinkUntil = 0, nextBlink = Infinity, nextDemo = 0, raf = 0, timer = 0;
+  let cursor, lastInput = 0, gazePointerId = null;
   let mouthSmileReady = false, paintedMouthSmile = false;
   const demoOrder = [4, 3, 0, 1, 2, 5, 8, 7, 6, 4, 10, 11];
   let demoIndex = 0;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  const hitBounds = () => (portrait.classList.contains('circle-ready') ? canvas : portrait).getBoundingClientRect();
-  const pinch = new MaxFacePinch(canvas, portrait, source, {
+  const hitBounds = () => canvas.getBoundingClientRect();
+  const pinch = new MaxFacePinch(canvas, portrait, {
     onStart: () => paint(frame, false),
     onEnd: () => { lastInput = performance.now(); resetBlink(); wake(); },
     hitBounds,
   });
-  const measure = () => {
-    bounds = portrait.getBoundingClientRect();
-    faceBounds = hitBounds();
-  };
   function isMouthHovered() {
-    if (mode !== 'follow' || !mouthSmileReady || !portrait.classList.contains('circle-ready') ||
-        !cursor || !faceBounds?.width || !faceBounds.height) return false;
+    if (mode !== 'follow' || !mouthSmileReady || !cursor) return false;
+    const faceBounds = hitBounds();
     const x = (cursor.x - faceBounds.left) / faceBounds.width;
     const y = (cursor.y - faceBounds.top) / faceBounds.height;
     return ((x - character.mouthX) / .11) ** 2 + ((y - .665) / .038) ** 2 <= 1;
   }
   function paint(index, mouthSmile = isMouthHovered()) {
     if (!ready || pinch.busy || index === frame && mouthSmile === paintedMouthSmile && canvas.dataset.drawn) return;
-    frames.paint(atlas, index, { mouthSmile });
+    const pixels = frames.get(atlas, index, { mouthSmile });
     frame = index;
     paintedMouthSmile = mouthSmile;
     canvas.dataset.frame = String(index);
     canvas.dataset.mouthSmile = String(mouthSmile);
     canvas.dataset.drawn = 'true';
-    pinch.frameChanged();
+    pinch.setPixels(pixels);
   }
   function resetBlink() { blinkUntil = 0; nextBlink = performance.now() + 3800 + Math.random() * 2700; }
   function updateModeUI() {
@@ -82,7 +81,7 @@
   function tick(now) {
     raf = 0;
     if (!ready || document.hidden) return;
-    if (pinch.busy) { if (mode !== 'paused') raf=requestAnimationFrame(tick); return; }
+    if (pinch.busy) return; // The pinch wakes us when it ends.
     if (mode === 'demo' && now >= nextDemo && now >= overrideUntil) {
       gaze = demoOrder[demoIndex++ % demoOrder.length]; nextDemo = now + 1000;
     }
@@ -91,15 +90,33 @@
       blinkUntil = now + 125; nextBlink = now + 4000 + Math.random() * 2600;
     }
     paint(mode === 'paused' ? frame : now < overrideUntil ? expression : now < blinkUntil ? 9 : gaze);
-    if (mode !== 'paused') raf = requestAnimationFrame(tick);
+    if (mode !== 'paused') sleepUntilNextChange(now);
   }
-  function wake() { if (!raf && ready && !document.hidden) raf = requestAnimationFrame(tick); }
+  // Nothing on screen changes between these moments, so no frames are needed.
+  function sleepUntilNextChange(now) {
+    const times = [overrideUntil, blinkUntil];
+    if (!reduced.matches) times.push(Math.max(nextBlink, overrideUntil));
+    if (mode === 'demo') times.push(Math.max(nextDemo, overrideUntil));
+    if (mode === 'follow' && gaze !== 4) times.push(Math.max(lastInput + 2400, overrideUntil) + 1);
+    const next = Math.min(...times.filter(time => time > now));
+    if (next < Infinity) timer = setTimeout(wake, next - now);
+  }
+  function stop() {
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    raf = timer = 0;
+  }
+  function wake() {
+    if (raf || !ready || document.hidden) return;
+    clearTimeout(timer);
+    raf = requestAnimationFrame(tick);
+  }
   function setMode(value) {
     mode = value; overrideUntil = 0; blinkUntil = 0;
     if (mode !== 'paused') { gaze = 4; lastInput = performance.now(); resetBlink(); }
     if (mode === 'demo') { nextDemo = 0; demoIndex = 0; }
     updateModeUI();
-    if (mode === 'paused') { paint(frame, false); cancelAnimationFrame(raf); raf = 0; }
+    if (mode === 'paused') { paint(frame, false); stop(); }
     else wake();
   }
   function chooseGaze(index) {
@@ -111,7 +128,7 @@
   }
   function pointAt(x, y) {
     if (!ready || pinch.busy || mode !== 'follow') return;
-    if (!bounds) measure();
+    const bounds = portrait.getBoundingClientRect();
     const dx = (x - (bounds.left + bounds.width * .5)) / (bounds.width * .7);
     const dy = (y - (bounds.top + bounds.height * character.eyeLine)) / (bounds.height * .6);
     const col = clamp(Math.round(dx * 1.5), -1, 1) + 1;
@@ -159,10 +176,12 @@
     if (e.key === 'Escape') setMode('paused');
     if (e.key === 'Home') { e.preventDefault(); chooseGaze(4); }
   });
-  window.addEventListener('resize', measure, {passive:true});
-  window.addEventListener('scroll', measure, {passive:true});
+  // The portrait moved under a resting cursor, so check the mouth hover again.
+  const recheckHover = () => { if (cursor) wake(); };
+  window.addEventListener('resize', recheckHover, {passive:true});
+  window.addEventListener('scroll', recheckHover, {passive:true});
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { clearCursor(); cancelAnimationFrame(raf); raf = 0; }
+    if (document.hidden) { clearCursor(); stop(); }
     else { resetBlink(); wake(); }
   });
   reduced.addEventListener('change', () => { if (reduced.matches) setMode('paused'); });
@@ -191,8 +210,7 @@
   }
 
   function activateCharacter(key, [portraitImage, atlasImage, reactions, mouth]) {
-    cancelAnimationFrame(raf);
-    raf = 0;
+    stop();
     pinch.reset(false);
     if (gazePointerId !== null && portrait.hasPointerCapture(gazePointerId)) {
       portrait.releasePointerCapture(gazePointerId);
@@ -212,9 +230,9 @@
     canvas.dataset.mouthSmileReady = String(mouthSmileReady);
     artwork.src = portraitImage.src;
     portrait.dataset.character = key;
-    portrait.classList.add('circle-ready');
     pinch.characterName = character.name;
     pinch.chinY = character.chinY;
+    pinch.ears = character.ears;
     portrait.setAttribute('aria-label', `${character.name} 互動肖像`);
     canvas.setAttribute('aria-label', `${character.name} 的正面肖像，目光會回應你的操作`);
     smileButton.setAttribute('aria-label', `讓 ${character.name} 微笑`);
@@ -226,7 +244,6 @@
     ready = true;
     paint(4, false);
     pinch.loadExpressions(reactions, { registered: character.registeredReactions });
-    measure();
     resetBlink();
     updateModeUI();
     wake();
@@ -265,7 +282,14 @@
     }
   }
 
-  characterButtons.forEach(button => button.addEventListener('click', () => selectCharacter(button.dataset.character)));
+  characterButtons.forEach(button => {
+    const key = button.dataset.character;
+    button.addEventListener('click', () => selectCharacter(key));
+    // Start downloading as soon as the visitor shows interest. A failure is reported on click.
+    for (const event of ['pointerenter', 'pointerdown', 'focus']) {
+      button.addEventListener(event, () => { loadAssets(key).catch(() => {}); });
+    }
+  });
   $('#retry').addEventListener('click', () => selectCharacter(requestedCharacter));
   updateModeUI();
   selectCharacter(requestedCharacter);

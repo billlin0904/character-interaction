@@ -89,16 +89,13 @@
   }
 
   class MaxCircleFrames {
-    constructor(source) {
-      this.width = source.width;
-      this.height = source.height;
-      this.context = source.getContext('2d', { willReadFrequently: true });
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
       const layer = document.createElement('canvas');
       layer.width = this.width;
       layer.height = this.height;
       this.layer = layer.getContext('2d', { willReadFrequently: true });
-      this.features = FEATURES.map(feature => prepareFeature(feature, this.width, this.height));
-      this.openSmileFeature = prepareFeature(OPEN_SMILE, this.width, this.height);
       this.base = null;
       this.mouthSmile = null;
       this.frames = new Map();
@@ -152,18 +149,18 @@
       return true;
     }
 
-    paint(atlas, index, { mouthSmile = false } = {}) {
+    // The returned ImageData is cached. Callers must not modify it.
+    get(atlas, index, { mouthSmile = false } = {}) {
       if (!this.base) {
-        paintAtlas(this.context, atlas, index, this.width, this.height, this.geometry?.squareAtlas);
-        return;
+        paintAtlas(this.layer, atlas, index, this.width, this.height, this.geometry?.squareAtlas);
+        return this.layer.getImageData(0, 0, this.width, this.height);
       }
       if (this.atlas !== atlas) {
         this.atlas = atlas;
         this.frames.clear();
       }
       const open = mouthSmile && !!this.mouthSmile;
-      const frame = index === 4 && !open ? this.base : this.getFrame(atlas, index, open);
-      this.context.putImageData(frame, 0, 0);
+      return index === 4 && !open ? this.base : this.getFrame(atlas, index, open);
     }
 
     getFrame(atlas, index, mouthSmile) {

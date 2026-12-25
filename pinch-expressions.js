@@ -105,28 +105,29 @@
   }
 
   class MaxPinchExpressions {
-    constructor(source) {
-      this.source = source;
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
       this.frames = null;
       this.output = null;
     }
 
-    prepare(atlas, neutralFrame = this.source, { registered = false } = {}) {
-      this.frames = null;
-      const width = this.source.width, height = this.source.height;
+    prepare(atlas, neutral, { registered = false } = {}) {
+      this.frames = this.composedBase = null;
+      const { width, height } = this;
       const imageWidth = atlas?.naturalWidth || atlas?.width;
       const imageHeight = atlas?.naturalHeight || atlas?.height;
-      if (!imageWidth || !imageHeight || !width || !height ||
-          neutralFrame?.width !== width || neutralFrame?.height !== height) return false;
+      if (!imageWidth || !imageHeight ||
+          neutral?.width !== width || neutral?.height !== height) return false;
 
-      const neutral = neutralFrame.getContext('2d');
       const layer = document.createElement('canvas');
       layer.width = width;
       layer.height = height;
       const ctx = layer.getContext('2d', { willReadFrequently: true });
-      if (!neutral || !ctx) return false;
+      if (!ctx) return false;
 
-      const reference = neutral.getImageData(0, 0, width, height).data;
+      const reference = neutral.data;
+      const { mask, firstPixel, endPixel } = (registered ? billFaceMask : faceMask)(width, height);
       const samples = skinSamples(width, height);
       const pivotX = width * .5625;
       const pivotY = height * .453;
@@ -154,15 +155,12 @@
         }
         const pixels = ctx.getImageData(0, 0, width, height).data;
         const offsets = skinToneOffsets(reference, pixels, width, samples);
-        for (let p = 0; p < pixels.length; p += 4) {
+        for (let p = firstPixel * 4; p < endPixel * 4; p += 4) {
           for (let c = 0; c < 3; c++) pixels[p + c] += offsets[c];
         }
         frames[phase] = pixels;
       }
 
-      const { mask, firstPixel, endPixel } = (registered ? billFaceMask : faceMask)(width, height);
-      this.width = width;
-      this.height = height;
       this.mask = mask;
       this.firstPixel = firstPixel;
       // Bill's raised donor brows sit above the registered brow patches.
@@ -175,13 +173,15 @@
     }
 
     // The returned ImageData is reused on the next call. Consume it immediately.
+    // It is only rebuilt when the base frame or the phase changes.
     compose(basePixels, phase) {
       if (!this.frames || !Object.hasOwn(this.frames, phase) || !basePixels ||
           basePixels.width !== this.width || basePixels.height !== this.height) return basePixels;
+      if (basePixels === this.composedBase && phase === this.composedPhase) return this.output;
+      this.composedBase = basePixels;
+      this.composedPhase = phase;
       const donor = this.frames[phase];
       const base = basePixels.data;
-      // Allow the previously returned frame as a source without blending over our own reads.
-      if (base === this.output.data) this.output = new ImageData(this.width, this.height);
       const output = this.output.data;
       output.set(base);
       const firstPixel = phase === 'surprise' ? this.firstSurprisePixel : this.firstPixel;
