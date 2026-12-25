@@ -71,9 +71,15 @@
   function spring(p,dt){
     let remaining=Math.min(Math.max(dt,0),.06);
     while(remaining>0){const t=Math.min(remaining,1/120);p.vx+=(-324*p.x-23.4*p.vx)*t;p.vy+=(-324*p.y-23.4*p.vy)*t;p.x+=p.vx*t;p.y+=p.vy*t;remaining-=t;}
-    if(Math.hypot(p.x,p.y)<.025&&Math.hypot(p.vx,p.vy)<.15){p.x=p.y=p.vx=p.vy=0;}
+    if(Math.hypot(p.x,p.y)<.05&&Math.hypot(p.vx,p.vy)<.3){p.x=p.y=p.vx=p.vy=0;}
     return p;
   }
+  // The displacement field is smooth, so evaluate it on a coarse grid and
+  // interpolate. Each pixel is then sampled in 24.8 fixed point, two colour
+  // channels per multiply. Pixels must be opaque; `output` must be w × h.
+  const CELL = 8;
+  let gridX = new Float64Array(0), gridY = new Float64Array(0);
+  const words = data => new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
   function warp(pixels,w,h,p,output){
     const src=pixels.data||pixels,out=output?.data||output||new Uint8ClampedArray(src.length);out.set(src);
     if(p.x===0&&p.y===0)return out;
@@ -85,12 +91,46 @@
     const r = Math.min(w, Math.ceil(head ? Math.max(right, head.centerX + head.radiusX) : right));
     const t = Math.max(0, Math.floor(head ? Math.min(top, head.centerY - head.radiusY) : top));
     const b = Math.min(h, Math.ceil(head ? Math.max(bottom, head.centerY + head.radiusY) : bottom));
-    for(let y=t;y<b;y++)for(let x=l;x<r;x++){
+    if (r <= l || b <= t) return out;
+
+    const columns = Math.ceil((r - l) / CELL) + 1, rows = Math.ceil((b - t) / CELL) + 1;
+    if (gridX.length < columns * rows) {
+      gridX = new Float64Array(columns * rows);
+      gridY = new Float64Array(columns * rows);
+    }
+    for (let row = 0, k = 0; row < rows; row++) for (let column = 0; column < columns; column++, k++) {
+      const x = l + column * CELL, y = t + row * CELL;
       const q = head ? pulledSourcePoint(x, y, p, w, h, head) : localSourcePoint(x, y, p, w, h);
-      if(q.x===x&&q.y===y)continue;
-      const ix=Math.floor(q.x),iy=Math.floor(q.y),fx=q.x-ix,fy=q.y-iy;
-      const a=(iy*w+ix)*4,c=a+w*4,o=(y*w+x)*4;
-      for(let k=0;k<3;k++)out[o+k]=(src[a+k]*(1-fx)+src[a+4+k]*fx)*(1-fy)+(src[c+k]*(1-fx)+src[c+4+k]*fx)*fy;
+      gridX[k] = q.x * 256;
+      gridY[k] = q.y * 256;
+    }
+
+    const from = words(src), to = words(out);
+    const maxX = (w - 1) * 256 - 1, maxY = (h - 1) * 256 - 1;
+    for (let y = t; y < b; y++) {
+      const row = Math.floor((y - t) / CELL), v = (y - t) / CELL - row;
+      for (let column = 0, k = row * columns, x = l; x < r; column++, k++) {
+        const x0 = gridX[k] + (gridX[k + columns] - gridX[k]) * v;
+        const y0 = gridY[k] + (gridY[k + columns] - gridY[k]) * v;
+        const stepX = (gridX[k + 1] + (gridX[k + 1 + columns] - gridX[k + 1]) * v - x0) / CELL;
+        const stepY = (gridY[k + 1] + (gridY[k + 1 + columns] - gridY[k + 1]) * v - y0) / CELL;
+        const end = Math.min(r, x + CELL);
+        for (let n = 0; x < end; x++, n++) {
+          const sx = Math.min(x0 + stepX * n + .5, maxX) | 0, sy = Math.min(y0 + stepY * n + .5, maxY) | 0;
+          const fx = sx & 255, fy = sy & 255, o = (sy >> 8) * w + (sx >> 8);
+          const c00 = from[o], c10 = from[o + 1], c01 = from[o + w], c11 = from[o + w + 1];
+          // a + (b - a) * f for red/blue, then green/alpha. Arithmetic is modulo 2^32.
+          let a = c00 & 0xff00ff, d = c01 & 0xff00ff;
+          a = ((a << 8) + Math.imul((c10 & 0xff00ff) - a, fx) + 0x800080 >>> 8) & 0xff00ff;
+          d = ((d << 8) + Math.imul((c11 & 0xff00ff) - d, fx) + 0x800080 >>> 8) & 0xff00ff;
+          const rb = ((a << 8) + Math.imul(d - a, fy) + 0x800080 >>> 8) & 0xff00ff;
+          a = c00 >>> 8 & 0xff00ff; d = c01 >>> 8 & 0xff00ff;
+          a = ((a << 8) + Math.imul((c10 >>> 8 & 0xff00ff) - a, fx) + 0x800080 >>> 8) & 0xff00ff;
+          d = ((d << 8) + Math.imul((c11 >>> 8 & 0xff00ff) - d, fx) + 0x800080 >>> 8) & 0xff00ff;
+          const ga = ((a << 8) + Math.imul(d - a, fy) + 0x800080 >>> 8) & 0xff00ff;
+          to[y * w + x] = rb | ga << 8;
+        }
+      }
     }
     return out;
   }

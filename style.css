@@ -129,12 +129,6 @@ button:disabled {
   isolation: isolate;
 }
 
-/* The legacy atlas is taller than the circle. Keep it undistorted on fallback. */
-.portrait:not(.circle-ready):has(canvas[data-drawn="true"]) {
-  aspect-ratio: .8;
-  border-radius: 48% 48% 8px 8px;
-}
-
 .portrait canvas {
   display: block;
   position: relative;
@@ -155,6 +149,9 @@ button:disabled {
   color: var(--muted);
   font-size: .875rem;
 }
+
+/* Sits behind the artwork, which covers it as soon as it has downloaded. */
+.loading { z-index: -1; }
 
 .loading p, .image-error p { margin: 0 0 8px; }
 

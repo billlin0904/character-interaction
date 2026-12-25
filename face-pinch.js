@@ -3,22 +3,18 @@ const PINCH_SQUINT_OFF = .34;
 const PINCH_SURPRISE_SECONDS = .36;
 
 window.MaxFacePinch = class {
-  constructor(canvas, portrait, source, {
+  constructor(canvas, portrait, {
     onStart = () => {}, onEnd = () => {}, hitBounds = () => portrait.getBoundingClientRect(),
   } = {}) {
     this.canvas = canvas;
     this.portrait = portrait;
-    this.source = source;
     this.onStart = onStart;
     this.onEnd = onEnd;
     this.hitBounds = hitBounds;
     this.ctx = canvas.getContext('2d');
-    this.surface = document.createElement('canvas');
-    this.surface.width = source.width;
-    this.surface.height = source.height;
-    this.surfaceContext = this.surface.getContext('2d');
-    this.output = this.surfaceContext.createImageData(source.width, source.height);
-    this.expressions = window.MaxPinchExpressions ? new window.MaxPinchExpressions(source) : null;
+    const { width, height } = canvas;
+    this.output = this.ctx.createImageData(width, height);
+    this.expressions = window.MaxPinchExpressions ? new window.MaxPinchExpressions(width, height) : null;
     this.reduced = matchMedia('(prefers-reduced-motion: reduce)');
     this.ready = false;
     this.characterName = 'Claire';
@@ -32,7 +28,7 @@ window.MaxFacePinch = class {
     this.elapsed = 0;
     this.peakPull = 0;
     this.reaction = 'neutral';
-    this.p = { ax: 0, ay: 0, rx: source.width * .25, ry: source.height * .20, x: 0, y: 0, vx: 0, vy: 0, followHead: true };
+    this.p = { ax: 0, ay: 0, rx: width * .25, ry: height * .20, x: 0, y: 0, vx: 0, vy: 0, followHead: true };
     this.buttons = [...document.querySelectorAll('[data-pinch]')];
     this.buttons.forEach(button => button.addEventListener('click', () => this.preset(button.dataset.pinch)));
     for (const [event, method] of Object.entries({
@@ -57,34 +53,31 @@ window.MaxFacePinch = class {
   loadExpressions(atlas, { registered = false } = {}) {
     delete this.canvas.dataset.reactionsReady;
     if (!this.expressions) return;
-    const neutral = document.createElement('canvas');
-    neutral.width = this.source.width;
-    neutral.height = this.source.height;
-    neutral.getContext('2d').drawImage(this.source, 0, 0);
-    if (this.expressions.prepare(atlas, neutral, { registered })) {
+    if (this.expressions.prepare(atlas, this.pixels, { registered })) {
       this.canvas.dataset.reactionsReady = 'true';
       this.draw();
     }
   }
 
-  frameChanged() {
-    this.ready = true;
-    this.pixels = this.source.getContext('2d', { willReadFrequently: true })
-      .getImageData(0, 0, this.source.width, this.source.height);
-    this.buttons.forEach(button => { button.disabled = false; });
+  setPixels(pixels) {
+    this.pixels = pixels;
+    if (!this.ready) {
+      this.ready = true;
+      this.buttons.forEach(button => { button.disabled = false; });
+    }
     this.draw();
   }
 
   coordinates(event) {
     const bounds = this.hitBounds();
     return {
-      x: (event.clientX - bounds.left) / bounds.width * this.source.width,
-      y: (event.clientY - bounds.top) / bounds.height * this.source.height,
+      x: (event.clientX - bounds.left) / bounds.width * this.canvas.width,
+      y: (event.clientY - bounds.top) / bounds.height * this.canvas.height,
     };
   }
 
   hit(point) {
-    const { width, height } = this.source;
+    const { width, height } = this.canvas;
     const areas = [
       { x: .55, y: this.chinY, rx: .137, ry: .071, side: 'chin' },
       { x: .405, y: .591, rx: .134, ry: .116, side: 'left' },
@@ -109,8 +102,8 @@ window.MaxFacePinch = class {
     this.p.chin = side === 'chin';
     this.p.ax = point.x;
     this.p.ay = point.y;
-    this.p.rx = this.source.width * (side === 'chin' ? .26 : .25);
-    this.p.ry = this.source.height * (side === 'chin' ? .25 : .20);
+    this.p.rx = this.canvas.width * (side === 'chin' ? .26 : .25);
+    this.p.ry = this.canvas.height * (side === 'chin' ? .25 : .20);
     this.p.x = this.p.y = 0;
   }
 
@@ -156,8 +149,9 @@ window.MaxFacePinch = class {
     this.peakPull = Math.max(this.peakPull, this.pull());
     this.updateHeldReaction();
     if (!this.raf) this.lastTime = 0;
-    this.draw();
-    this.wake();
+    // Several moves can arrive per frame; the next tick draws the latest one.
+    if (this.reduced.matches) this.draw();
+    else this.wake();
   }
 
   up(event) {
@@ -183,7 +177,7 @@ window.MaxFacePinch = class {
     if (!this.ready) return;
     this.reset(false);
     this.onStart();
-    const { width, height } = this.source;
+    const { width, height } = this.canvas;
     const isChin = side === 'chin';
     this.anchor({ x: width * (isChin ? .55 : side === 'left' ? .405 : .705),
       y: height * (isChin ? this.chinY : .595) }, side);
@@ -253,12 +247,10 @@ window.MaxFacePinch = class {
     if (!this.ready) return;
     const pixels = this.expressions?.compose(this.pixels, this.reaction) ?? this.pixels;
     if (this.p.x === 0 && this.p.y === 0 && pixels === this.pixels) {
-      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      this.ctx.drawImage(this.source, 0, 0, this.canvas.width, this.canvas.height);
+      this.ctx.putImageData(pixels, 0, 0);
     } else {
-      MaxPinchMath.warp(pixels, this.source.width, this.source.height, this.p, this.output);
-      this.surfaceContext.putImageData(this.output, 0, 0);
-      this.ctx.drawImage(this.surface, 0, 0, this.canvas.width, this.canvas.height);
+      MaxPinchMath.warp(pixels, this.canvas.width, this.canvas.height, this.p, this.output);
+      this.ctx.putImageData(this.output, 0, 0);
     }
     this.status(this.held ? 'grabbed' : this.busy ? 'returning' : 'idle');
   }
