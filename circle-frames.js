@@ -88,6 +88,45 @@
     }
   }
 
+  // Coverage of the spectacle frame: the dark pixels connected to `seed`, a
+  // point on the bridge, softened by a pixel.
+  function glassesCoverage({ data }, width, height, seed) {
+    const dark = i => Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]) < 78;
+    const found = new Uint8Array(width * height);
+    const stack = [Math.round(seed.y * height) * width + Math.round(seed.x * width)];
+    while (stack.length) {
+      const i = stack.pop();
+      if (i < width || i >= width * (height - 1) || found[i] || !dark(i)) continue;
+      found[i] = 1;
+      stack.push(i - 1, i + 1, i - width, i + width);
+    }
+    const coverage = new Float32Array(width * height);
+    for (let i = width * 2; i < width * (height - 2); i++) {
+      let near = 0;
+      for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) {
+        if (found[i + y * width + x]) near = Math.max(near, 1.6 - Math.hypot(x, y) * .4);
+      }
+      coverage[i] = Math.min(1, near);
+    }
+    // Donor rims sit slightly higher, so also cover a band above each upper rim.
+    // Inside the lenses, drop the lashes that touch the rim.
+    const above = Math.round(height * .011), lensEnd = Math.round(height * .5);
+    const thinRim = height * .016;
+    for (let x = 0; x < width; x++) {
+      let top = Math.round(height * .42);
+      const limit = Math.round(height * .455);
+      while (top < limit && !found[top * width + x]) top++;
+      if (top === limit) continue;
+      let bottom = top;
+      while (bottom < limit && found[(bottom + 1) * width + x]) bottom++;
+      if (bottom - top > thinRim) continue;
+      for (let y = top - above; y < lensEnd; y++) {
+        coverage[y * width + x] = Math.max(0, Math.min(1, (bottom + 3 - y) / 2));
+      }
+    }
+    return coverage;
+  }
+
   class MaxCircleFrames {
     constructor(width, height) {
       this.width = width;
@@ -107,7 +146,7 @@
       const height = image?.naturalHeight;
       this.frames.clear();
       this.base = null;
-      this.mouthSmile = null;
+      this.mouthSmile = this.glasses = null;
       this.geometry = geometry;
       const featureShapes = geometry.squareAtlas ? BILL_FEATURES : FEATURES;
       this.features = featureShapes.map(feature => prepareFeature(feature, this.width, this.height));
@@ -121,6 +160,12 @@
       this.layer.drawImage(image, width * crop.x, height * crop.y,
         width * crop.width, height * crop.height, 0, 0, this.width, this.height);
       this.base = this.layer.getImageData(0, 0, this.width, this.height);
+      if (!geometry.glasses) return;
+      // The eye patches overlap the upper rims. Leave the real rims in place.
+      this.glasses = glassesCoverage(this.base, this.width, this.height, geometry.glasses);
+      for (const { pixels } of this.features.slice(0, 2)) {
+        for (const pixel of pixels) pixel.opacity *= 1 - this.glasses[pixel.offset / 4];
+      }
     }
 
     setMouthSmile(image) {

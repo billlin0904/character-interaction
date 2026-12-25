@@ -22,6 +22,7 @@
       geometry: {
         crop: { x: .102, y: .052, width: .716, height: .895 },
         squareAtlas: true,
+        glasses: { x: .566, y: .449 },
         smileOrigin: { x: 510 / 1254, y: 735 / 1254 },
       },
       eyeLine: .458, mouthX: .575, chinY: .79,
@@ -243,7 +244,10 @@
     activeCharacter = key;
     ready = true;
     paint(4, false);
-    pinch.loadExpressions(reactions, { registered: character.registeredReactions });
+    pinch.loadExpressions(reactions, {
+      registered: character.registeredReactions,
+      glasses: frames.glasses,
+    });
     resetBlink();
     updateModeUI();
     wake();

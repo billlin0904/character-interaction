@@ -80,6 +80,15 @@
     return { mask, firstPixel: firstRow * width, endPixel: endRow * width };
   }
 
+  // The squint tile has its own rim and nose pad just inside the right lens.
+  function hideDonorRim(pixels, width, height) {
+    for (let y = Math.floor(156 * height / 370); y < 185 * height / 370; y++) {
+      for (let x = Math.floor(180 * width / 296); x < 195 * width / 296; x++) {
+        pixels[(y * width + x) * 4 + 3] *= smoothstep((x * 296 / width - 190) / 5);
+      }
+    }
+  }
+
   function skinSamples(width, height) {
     const samples = [];
     for (let y = Math.round(height * .48); y < height * .66; y += 3) {
@@ -112,7 +121,7 @@
       this.output = null;
     }
 
-    prepare(atlas, neutral, { registered = false } = {}) {
+    prepare(atlas, neutral, { registered = false, glasses = null } = {}) {
       this.frames = this.composedBase = null;
       const { width, height } = this;
       const imageWidth = atlas?.naturalWidth || atlas?.width;
@@ -128,6 +137,7 @@
 
       const reference = neutral.data;
       const { mask, firstPixel, endPixel } = (registered ? billFaceMask : faceMask)(width, height);
+      if (glasses) for (let i = firstPixel; i < endPixel; i++) mask[i] *= 1 - glasses[i];
       const samples = skinSamples(width, height);
       const pivotX = width * .5625;
       const pivotY = height * .453;
@@ -158,6 +168,7 @@
         for (let p = firstPixel * 4; p < endPixel * 4; p += 4) {
           for (let c = 0; c < 3; c++) pixels[p + c] += offsets[c];
         }
+        if (registered && phase === 'squint') hideDonorRim(pixels, width, height);
         frames[phase] = pixels;
       }
 
