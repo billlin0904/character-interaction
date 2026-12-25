@@ -55,10 +55,10 @@ window.MaxFacePinch = class {
     this.status('idle');
   }
 
-  loadExpressions(atlas, { registered = false } = {}) {
+  loadExpressions(atlas, options) {
     delete this.canvas.dataset.reactionsReady;
     if (!this.expressions) return;
-    if (this.expressions.prepare(atlas, this.pixels, { registered })) {
+    if (this.expressions.prepare(atlas, this.pixels, options)) {
       this.canvas.dataset.reactionsReady = 'true';
       this.draw();
     }
