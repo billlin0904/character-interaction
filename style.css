@@ -213,6 +213,10 @@ button:disabled {
   font-size: .875rem;
 }
 
+@media (max-width: 480px) {
+  .pinch-actions > span { flex-basis: 100%; }
+}
+
 .pinch-actions button, .expression-choices button, .direction-grid button {
   color: var(--text);
 }

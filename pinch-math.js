@@ -2,7 +2,7 @@
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
   const limit=(x,y,rx,ry)=>{const length=Math.hypot(x/rx,y/ry),scale=length>.42?.42/length:1;return {x:x*scale,y:y*scale};};
-  const chinResponse = .72;
+  const chinResponse = .72, earResponse = .6;
   function localSourcePoint(x,y,p,w,h){
     if (p.chin) {
       const across = 1 - smooth(.14, 1, Math.abs((x - p.ax) / p.rx));
@@ -14,6 +14,17 @@
         y: clamp(y - p.y * weight * (p.y < 0 ? .32 : 1), 0, h - 1.001) };
     }
     const r2=((x-p.ax-p.x)/p.rx)**2+((y-p.ay-p.y)/p.ry)**2;
+    if (p.ear) {
+      if (r2 >= 1) return { x, y };
+      // Lengthen the ear from its root, so the cheek next to it stays put.
+      const side = p.root < w / 2 ? -1 : 1;
+      const length = w * .09 + Math.max(0, p.x * side);
+      const weight = (1 - r2 ** 2) ** 2 * smooth(0, length, (x - p.root) * side);
+      // An ear gives less when pushed in, which also keeps its outline from folding.
+      const give = p.x * side < 0 ? .45 : 1;
+      return { x: clamp(x - p.x * weight * give, 0, w - 1.001),
+        y: clamp(y - p.y * weight, 0, h - 1.001) };
+    }
     if(r2>=1||y<=h*.49)return {x,y};
     // The center of the face follows the head as one unit. Limit local
     // stretching to the outer cheek and taper it before the nose and lips.
@@ -26,7 +37,7 @@
 
   function headPull(p, w, h) {
     // Rotate around the neck so the forehead leans toward a sideways pull.
-    const response = p.chin ? chinResponse : 1;
+    const response = p.chin ? chinResponse : p.ear ? earResponse : 1;
     const tilt = response * (Math.PI / 60) * clamp(p.x / (p.rx * .42), -1, 1);
     return {
       centerX: w * .535,
@@ -52,7 +63,9 @@
     // Inverse rotation samples each output pixel from a valid source pixel.
     const headX = pivotX + offsetX * head.cos + offsetY * head.sin;
     const headY = head.pivotY - offsetX * head.sin + offsetY * head.cos;
-    const edge = smooth(w * .025, w * .10, Math.min(x, w - 1 - x)) *
+    // The ears sit close to the sides, so let them move nearer to the edge.
+    const edge = (p.ear ? smooth(0, w * .06, Math.min(x, w - 1 - x))
+      : smooth(w * .025, w * .10, Math.min(x, w - 1 - x))) *
       smooth(h * .025, h * .10, Math.min(y, h - 1 - y));
     const shiftX = (local.x - x + (headX - x) * influence) * edge;
     const shiftY = (local.y - y + (headY - y) * influence) * edge;

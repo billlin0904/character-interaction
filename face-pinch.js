@@ -2,6 +2,10 @@ const PINCH_SQUINT_ON = .48;
 const PINCH_SQUINT_OFF = .34;
 const PINCH_SURPRISE_SECONDS = .36;
 
+// Radii of the pulled area, as fractions of the canvas.
+const PINCH_RADII = { chin: [.26, .25], cheek: [.25, .20], ear: [.18, .16] };
+const pinchPart = side => side === 'chin' ? 'chin' : side.startsWith('ear-') ? 'ear' : 'cheek';
+
 window.MaxFacePinch = class {
   constructor(canvas, portrait, {
     onStart = () => {}, onEnd = () => {}, hitBounds = () => portrait.getBoundingClientRect(),
@@ -19,6 +23,7 @@ window.MaxFacePinch = class {
     this.ready = false;
     this.characterName = 'Claire';
     this.chinY = .724;
+    this.ears = { left: { x: .245, y: .5, root: .29 }, right: { x: .835, y: .53, root: .81 } };
     this.busy = false;
     this.held = false;
     this.pointerId = null;
@@ -82,6 +87,8 @@ window.MaxFacePinch = class {
       { x: .55, y: this.chinY, rx: .137, ry: .071, side: 'chin' },
       { x: .405, y: .591, rx: .134, ry: .116, side: 'left' },
       { x: .705, y: .591, rx: .134, ry: .116, side: 'right' },
+      { ...this.ears.left, rx: .065, ry: .1, side: 'ear-left' },
+      { ...this.ears.right, rx: .065, ry: .1, side: 'ear-right' },
     ];
     return areas.find(area =>
       ((point.x / width - area.x) / area.rx) ** 2 +
@@ -99,11 +106,14 @@ window.MaxFacePinch = class {
 
   anchor(point, side) {
     this.side = side;
-    this.p.chin = side === 'chin';
+    const part = pinchPart(side), [rx, ry] = PINCH_RADII[part];
+    this.p.chin = part === 'chin';
+    this.p.ear = part === 'ear';
+    if (this.p.ear) this.p.root = this.canvas.width * this.ears[side.slice(4)].root;
     this.p.ax = point.x;
     this.p.ay = point.y;
-    this.p.rx = this.canvas.width * (side === 'chin' ? .26 : .25);
-    this.p.ry = this.canvas.height * (side === 'chin' ? .25 : .20);
+    this.p.rx = this.canvas.width * rx;
+    this.p.ry = this.canvas.height * ry;
     this.p.x = this.p.y = 0;
   }
 
@@ -179,9 +189,13 @@ window.MaxFacePinch = class {
     this.onStart();
     const { width, height } = this.canvas;
     const isChin = side === 'chin';
-    this.anchor({ x: width * (isChin ? .55 : side === 'left' ? .405 : .705),
-      y: height * (isChin ? this.chinY : .595) }, side);
-    this.p.x = isChin ? 0 : this.p.rx * (side === 'left' ? -.38 : .38);
+    const start = {
+      chin: { x: .55, y: this.chinY },
+      left: { x: .405, y: .595 }, right: { x: .705, y: .595 },
+      'ear-left': this.ears.left, 'ear-right': this.ears.right,
+    }[side];
+    this.anchor({ x: width * start.x, y: height * start.y }, side);
+    this.p.x = isChin ? 0 : this.p.rx * (side.endsWith('left') ? -.38 : .38);
     this.p.y = this.p.ry * (isChin ? .38 : -.07);
     this.peakPull = this.pull();
     this.busy = this.held = true;

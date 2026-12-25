@@ -11,6 +11,7 @@
   const expressions = [...document.querySelectorAll('[data-expression]')];
   const characterButtons = [...document.querySelectorAll('button[data-character]')];
   const characterNames = document.querySelectorAll('[data-character-name]');
+  // Ear positions are fractions of the canvas; root is where the ear meets the face.
   const characters = {
     bill: {
       name: 'Bill',
@@ -23,7 +24,8 @@
         squareAtlas: true,
         smileOrigin: { x: 510 / 1254, y: 735 / 1254 },
       },
-      eyeLine: .458, mouthX: .575, chinY: .79, registeredReactions: true,
+      eyeLine: .458, mouthX: .575, chinY: .79,
+      ears: { left: { x: .265, y: .53, root: .305 }, right: { x: .87, y: .53, root: .83 } }, registeredReactions: true,
     },
     claire: {
       name: 'Claire',
@@ -32,6 +34,8 @@
       reactions: 'assets/max-pinch-reactions.webp',
       mouth: 'assets/max-open-smile.webp',
       eyeLine: .445, mouthX: .555, chinY: .724,
+      // Most of the right ear is under her hair.
+      ears: { left: { x: .245, y: .5, root: .29 }, right: { x: .835, y: .53, root: .81 } },
     },
   };
   const characterAssets = new Map();
@@ -228,6 +232,7 @@
     portrait.dataset.character = key;
     pinch.characterName = character.name;
     pinch.chinY = character.chinY;
+    pinch.ears = character.ears;
     portrait.setAttribute('aria-label', `${character.name} 互動肖像`);
     canvas.setAttribute('aria-label', `${character.name} 的正面肖像，目光會回應你的操作`);
     smileButton.setAttribute('aria-label', `讓 ${character.name} 微笑`);
